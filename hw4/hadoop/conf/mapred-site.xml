@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<configuration>
+  <property><name>mapreduce.framework.name</name><value>local</value></property>
+  <property><name>mapreduce.jobtracker.address</name><value>local</value></property>
+  <property><name>mapreduce.local.map.tasks.maximum</name><value>1</value></property>
+  <property><name>mapreduce.local.reduce.tasks.maximum</name><value>1</value></property>
+  <property><name>mapreduce.task.io.sort.mb</name><value>24</value></property>
+  <property><name>mapreduce.map.output.compress</name><value>true</value></property>
+  <property><name>mapreduce.map.output.compress.codec</name><value>org.apache.hadoop.io.compress.GzipCodec</value></property>
+  <property><name>mapreduce.reduce.shuffle.input.buffer.percent</name><value>0.25</value></property>
+  <property><name>mapreduce.reduce.input.buffer.percent</name><value>0</value></property>
+  <property><name>mapreduce.job.reduces</name><value>1</value></property>
+</configuration>

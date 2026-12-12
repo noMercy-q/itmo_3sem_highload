@@ -1,0 +1,178 @@
+name: hw4
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 5m
+    max-file: '2'
+
+x-hadoop: &hadoop
+  image: hw4-hadoop:3.4.1
+  build:
+    context: ./hadoop
+  environment: &hadoop-env
+    HADOOP_HEAPSIZE_MAX: '96'
+    HADOOP_OPTS: -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -Xss256k
+    HADOOP_CONF_DIR: /opt/hadoop/etc/hadoop
+  volumes:
+    - ./hadoop/conf:/opt/hadoop/etc/hadoop:ro
+    - ./hadoop:/work/hadoop:ro
+    - ./reports:/reports
+  logging: *logging
+  restart: unless-stopped
+  stop_grace_period: 30s
+
+services:
+  namenode:
+    <<: *hadoop
+    hostname: namenode
+    command: [bash, /work/hadoop/daemon.sh, namenode]
+    mem_limit: 192m
+    volumes:
+      - ./hadoop/conf:/opt/hadoop/etc/hadoop:ro
+      - ./hadoop:/work/hadoop:ro
+      - namenode-data:/data/name
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:9870/isActive]
+      interval: 5s
+      timeout: 3s
+      retries: 36
+
+  datanode1: &datanode
+    <<: *hadoop
+    hostname: datanode1
+    command: [bash, /work/hadoop/daemon.sh, datanode]
+    mem_limit: 160m
+    environment:
+      <<: *hadoop-env
+      HADOOP_HEAPSIZE_MAX: '64'
+    volumes:
+      - ./hadoop/conf:/opt/hadoop/etc/hadoop:ro
+      - ./hadoop:/work/hadoop:ro
+      - datanode1-data:/data/data
+    depends_on:
+      namenode:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:9864/jmx]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+  datanode2:
+    <<: *datanode
+    hostname: datanode2
+    volumes:
+      - ./hadoop/conf:/opt/hadoop/etc/hadoop:ro
+      - ./hadoop:/work/hadoop:ro
+      - datanode2-data:/data/data
+
+  datanode3:
+    <<: *datanode
+    hostname: datanode3
+    volumes:
+      - ./hadoop/conf:/opt/hadoop/etc/hadoop:ro
+      - ./hadoop:/work/hadoop:ro
+      - datanode3-data:/data/data
+
+  hdfs-init:
+    <<: *hadoop
+    restart: 'no'
+    mem_limit: 352m
+    environment:
+      <<: *hadoop-env
+      HADOOP_HEAPSIZE_MAX: '192'
+    command: [bash, /work/hadoop/init.sh]
+    depends_on:
+      datanode1:
+        condition: service_healthy
+      datanode2:
+        condition: service_healthy
+      datanode3:
+        condition: service_healthy
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8.14.39
+    hostname: clickhouse
+    mem_limit: 704m
+    environment: &clickhouse-env
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: hw4-default-2026
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1'
+    ports:
+      - 127.0.0.1:8123:8123
+      - 127.0.0.1:9000:9000
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./clickhouse/config/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
+      - ./clickhouse/config/users.xml:/etc/clickhouse-server/users.d/hw4.xml:ro
+      - ./clickhouse/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./clickhouse/02_users.sql:/docker-entrypoint-initdb.d/02_users.sql:ro
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    depends_on:
+      hdfs-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD-SHELL, 'clickhouse-client --host clickhouse --password "$$CLICKHOUSE_PASSWORD" --query "SELECT 1" >/dev/null']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+    logging: *logging
+
+  clickhouse-init:
+    image: clickhouse/clickhouse-server:24.8.14.39
+    mem_limit: 96m
+    entrypoint: [bash, /work/clickhouse/init.sh]
+    environment: *clickhouse-env
+    volumes:
+      - ./clickhouse:/work/clickhouse:ro
+      - ./reports:/reports
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    restart: 'no'
+    logging: *logging
+
+  redis:
+    image: redis:7.4.2-alpine
+    mem_limit: 80m
+    command: [redis-server, /usr/local/etc/redis/redis.conf]
+    volumes:
+      - redis-data:/data
+      - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    depends_on:
+      clickhouse-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    logging: *logging
+
+  redis-load:
+    image: hw4-hadoop:3.4.1
+    mem_limit: 96m
+    entrypoint: [python3, /work/redis/load.py]
+    command: [--host, redis, --all, --output-dir, /reports/redis]
+    volumes:
+      - ./redis:/work/redis:ro
+      - ./reports:/reports
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: 'no'
+    logging: *logging
+
+volumes:
+  namenode-data:
+  datanode1-data:
+  datanode2-data:
+  datanode3-data:
+  clickhouse-data:
+  redis-data:
